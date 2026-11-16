@@ -39,7 +39,7 @@ footer{background:var(--panel);border-top:1px solid var(--line);padding:10px 16p
 .ctl{display:flex;justify-content:center;gap:8px;align-items:center}
 .ctl button{font-size:20px}
 .ctl .go{background:var(--ac);color:var(--ac2);width:46px;height:46px;border-radius:50%}
-#shuf.on{color:var(--ac)}
+#shuf.on{background:var(--ac);color:var(--ac2)}
 .seek{display:flex;gap:10px;align-items:center;color:var(--mute);font-size:13px}
 .seek input{flex:1;accent-color:var(--ac)}
 #toast{position:fixed;left:50%;bottom:130px;transform:translateX(-50%);background:var(--tx);color:var(--bg);padding:8px 14px;border-radius:8px;opacity:0;transition:opacity .2s;pointer-events:none}

@@ -78,7 +78,7 @@ async function restore() {
   if (!data?.song_id) return;
   let v = data.view || 'all', list = listFor(v), i = list.findIndex(s => s.id === data.song_id);
   if (i < 0) { v = 'all'; list = songs; i = list.findIndex(s => s.id === data.song_id); }  // tab asal sudah tidak memuat lagu ini
-  if (i >= 0) { queueView = v; play(list, i, data.position, false); }
+  if (i >= 0) { queueView = v; pool = list.map(s => s.id); play(list, i, data.position, false); }
 }
 const norm = s => String(s ?? '').normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim();
 const keyOf = (title, artist) => norm(title) + '|' + norm(artist);
@@ -108,44 +108,93 @@ function render() {
       <button onclick="openEdit('${s.id}')" title="Ubah judul dan artis" aria-label="Ubah judul dan artis">✎</button>
       ${view === 'all' ? `<button onclick="delSong('${s.id}')" title="Hapus lagu" aria-label="Hapus lagu">🗑</button>` : ''}
     </div>`).join('')
-    : '<p style="color:var(--mute)">Belum ada lagu di sini.</p>';
+    : '<p style="color:var(--mute)">Belum ada lagu di sini. Unggah lagu atau tambahkan dari "Semua lagu".</p>';
 }
 function setView(v) { view = v; render(); }
 
 /* ---------- Playback ---------- */
+/* ---------- Penyimpanan file: R2 (baru) atau Supabase Storage (lagu lama) ---------- */
+const R2_ON = typeof USE_R2 !== 'undefined' && USE_R2;   // saklar di config.js, default mati: unggahan baru ke Supabase
+const isR2 = p => p.startsWith('r2:');
+async function authHdr() { const { data } = await sb.auth.getSession(); return { Authorization: 'Bearer ' + (data.session?.access_token || '') }; }
+async function getAudioUrl(path) {
+  if (isR2(path)) {
+    try {
+      const r = await fetch(WORKER_URL + '/sign?path=' + encodeURIComponent(path.slice(3)), { headers: await authHdr() });
+      if (!r.ok) throw new Error((await r.text()) || r.status);
+      return (await r.json()).url;
+    } catch (e) { toast('Gagal memuat lagu: ' + e.message); return null; }
+  }
+  const { data, error } = await sb.storage.from('songs').createSignedUrl(path, 7200);
+  if (error) { toast('Gagal memuat lagu: ' + error.message); return null; }
+  return data.signedUrl;
+}
+async function removeFile(path) {
+  if (isR2(path)) {
+    try {
+      const r = await fetch(WORKER_URL + '/file?path=' + encodeURIComponent(path.slice(3)), { method: 'DELETE', headers: await authHdr() });
+      return r.ok ? null : new Error((await r.text()) || r.status);
+    } catch (e) { return e; }
+  }
+  const { error } = await sb.storage.from('songs').remove([path]);
+  return error;
+}
+let pool = [];  // id lagu yang belum diputar di antrian
 let lastSave = 0, pendingSeek = 0, urlAt = 0;
 async function play(list, i, startAt = 0, auto = true) {
   queue = list; idx = i;
   const s = queue[i]; if (!s) return;
-  const { data, error } = await sb.storage.from('songs').createSignedUrl(s.file_path, 7200);
-  if (error) return toast('Gagal memuat lagu: ' + error.message);
-  curId = s.id; urlAt = Date.now(); pendingSeek = startAt; au.src = data.signedUrl;
+  const url = await getAudioUrl(s.file_path);
+  if (!url) return;
+  curId = s.id; urlAt = Date.now(); pendingSeek = startAt; au.src = url;
+  pool = pool.filter(id => id !== s.id);  // lagu yang diputar keluar dari antrian
   $('pbar').hidden = false;
   if (auto) au.play().catch(() => {});
   saveState(startAt);
-  $('np').textContent = s.title + (s.artist ? ' - ' + s.artist : '');
+  $('np').textContent = s.title + (s.artist ? ' — ' + s.artist : '');
   render();
 }
-function playFrom(i) { if (curId) hist.push(curId); queueView = view; play(visible(), i); }
-function toggle() { if (!au.src) { const l = visible(); queueView = view; if (l.length) play(l, shuffle ? Math.floor(Math.random() * l.length) : 0); return; } if (au.paused && Date.now() - urlAt > 5400000) return play(queue, idx, au.currentTime, true); au.paused ? au.play() : au.pause(); }
+function playFrom(i) {
+  if (curId) hist.push(curId);
+  const list = visible();
+  if (!(queueOn && curId && queueView === view)) { queueView = view; pool = list.map(s => s.id); }  // antrian baru dari tab ini
+  play(list, i);   // pilihan manual: langsung diputar, sisa antrian tetap
+}
+function toggle() { if (!au.src) { const l = visible(); queueView = view; pool = l.map(s => s.id); if (l.length) play(l, shuffle ? Math.floor(Math.random() * l.length) : 0); return; } if (au.paused && Date.now() - urlAt > 5400000) return play(queue, idx, au.currentTime, true); au.paused ? au.play() : au.pause(); }
 function next() {
   if (!queue.length) return;
   if (curId) hist.push(curId);
+  if (queueOn) return nextFromQueue();
   let n;
   if (shuffle && queue.length > 1) { do { n = Math.floor(Math.random() * queue.length); } while (n === idx); }
   else n = (idx + 1) % queue.length;
   play(queue, n);
 }
+function nextFromQueue() {
+  const ids = queue.map(s => s.id), alive = new Set(ids);
+  pool = pool.filter(id => alive.has(id) && id !== curId);
+  if (!pool.length) {   // antrian habis: isi ulang dengan semua lagu di tab ini
+    pool = ids.filter(id => id !== curId);
+    if (!pool.length) pool = ids;
+    toast('Antrian habis, diisi ulang');
+  }
+  let id;
+  if (shuffle) id = pool[Math.floor(Math.random() * pool.length)];
+  else {   // sesuai urutan daftar, lanjut dari lagu sekarang, lewati yang sudah diputar
+    for (let k = 1; k <= ids.length; k++) { const c = ids[(idx + k) % ids.length]; if (pool.includes(c)) { id = c; break; } }
+  }
+  play(queue, queue.findIndex(s => s.id === id));
+}
 function prev() {
   if (!queue.length) return;
   if (au.currentTime > 3) { au.currentTime = 0; return; }
-  if (shuffle && hist.length) {
+  if ((shuffle || queueOn) && hist.length) {
     const id = hist.pop(), n = queue.findIndex(s => s.id === id);
     if (n >= 0) return play(queue, n);
   }
   play(queue, (idx - 1 + queue.length) % queue.length);
 }
-function stopAll(silent) { $('pbar').hidden = true; pendingSeek = 0; au.pause(); au.removeAttribute('src'); au.load(); curId = null; $('np').textContent = 'Belum ada lagu diputar'; $('seek').value = 0; $('cur').textContent = $('dur').textContent = '0:00'; if (!silent) render(); }
+function stopAll(silent) { $('pbar').hidden = true; pendingSeek = 0; au.pause(); au.removeAttribute('src'); au.load(); curId = null; $('np').textContent = 'Belum ada lagu diputar'; $('seek').value = 0; $('cur').textContent = $('dur').textContent = '0:00'; pool = []; if (!silent) render(); }
 async function stopBtn() { stopAll(); await clearState(); }
 async function saveState(pos = au.currentTime) {
   if (!user || !curId) return;
@@ -162,6 +211,7 @@ function saveBeacon() {
   } catch {}
 }
 async function clearState() { if (user) await sb.from('player_state').delete().eq('user_id', user.id); }
+const queueOn = true;   // antrian selalu aktif (tanpa tombol)
 function toggleShuffle() { shuffle = !shuffle; hist = []; $('shuf').classList.toggle('on', shuffle); toast(shuffle ? 'Acak aktif' : 'Acak mati'); }
 
 au.onended = next;
@@ -246,11 +296,21 @@ async function doUpload() {
   const failed = [];
   for (const [n, x] of items.entries()) {
     $('go').textContent = `Mengunggah ${n + 1}/${items.length}…`;
-    const f = x.f, safe = f.name.replace(/[^\w.\-]+/g, '_'), path = `${user.id}/${Date.now()}-${safe}`;
-    const up = await sb.storage.from('songs').upload(path, f, { contentType: f.type || 'audio/mpeg' });
-    if (up.error) { toast('Gagal unggah: ' + up.error.message); failed.push(x); continue; }
+    const f = x.f, safe = f.name.replace(/[^\w.\-]+/g, '_');
+    let path;
+    try {
+      if (R2_ON) {
+        const r = await fetch(WORKER_URL + '/upload', { method: 'POST', headers: { ...(await authHdr()), 'Content-Type': f.type || 'audio/mpeg', 'X-Filename': encodeURIComponent(safe) }, body: f });
+        if (!r.ok) throw new Error((await r.text()) || r.status);
+        path = 'r2:' + (await r.json()).path;
+      } else {
+        path = `${user.id}/${Date.now()}-${safe}`;
+        const up = await sb.storage.from('songs').upload(path, f, { contentType: f.type || 'audio/mpeg' });
+        if (up.error) throw up.error;
+      }
+    } catch (e) { toast('Gagal unggah: ' + e.message); failed.push(x); continue; }
     const { data, error } = await sb.from('songs').insert({ title: f.name.replace(/\.[^.]+$/, ''), artist: x.artist.trim(), file_path: path }).select().single();
-    if (error) { await sb.storage.from('songs').remove([path]); toast(error.message); failed.push(x); continue; }
+    if (error) { await removeFile(path); toast(error.message); failed.push(x); continue; }
     songs.unshift(data); render();
   }
   staged = [...skipped, ...failed]; $('go').disabled = false; $('go').textContent = 'Unggah';
@@ -261,8 +321,8 @@ async function delSong(id) {
   if (view !== 'all') return;
   const s = songs.find(x => x.id === id);
   if (!confirm(`Hapus "${s.title}" secara permanen?`)) return;
-  const r1 = await sb.storage.from('songs').remove([s.file_path]);
-  if (r1.error) return toast(r1.error.message);
+  const err = await removeFile(s.file_path);
+  if (err) return toast(err.message);
   const { error } = await sb.from('songs').delete().eq('id', id);
   if (error) return toast(error.message);
   songs = songs.filter(x => x.id !== id);
@@ -332,4 +392,3 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) chec
 
 setMode('login');
 sb.auth.getSession().then(({ data }) => { if (!data.session) showAuth(recovering ? 'login' : 'login'); });
-
