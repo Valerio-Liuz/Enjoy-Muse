@@ -76,3 +76,10 @@ aside button{display:flex;justify-content:space-between;align-items:center;gap:1
 .arow b{font-weight:600;font-size:14px}
 .arow small{color:var(--mute);font-size:12px}
 .dup{color:#e5736b;font-size:12px;margin:0 0 6px}
+#qd{width:min(520px,94vw)}
+#qnow b,#qnow small{display:block}
+#qnow small{color:var(--mute);font-size:12px}
+#qlist{max-height:50vh;overflow:auto;margin:10px 0;border:1px solid var(--line);border-radius:10px}
+#qlist p{margin:0;padding:14px}
+.qrow,.qrow:hover{cursor:default;background:none}
+.qn{color:var(--mute);font-size:12px;width:22px;text-align:right;flex:none}

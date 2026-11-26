@@ -148,10 +148,12 @@ async function play(list, i, startAt = 0, auto = true) {
   if (!url) return;
   curId = s.id; urlAt = Date.now(); pendingSeek = startAt; au.src = url;
   pool = pool.filter(id => id !== s.id);  // lagu yang diputar keluar dari antrian
+  if ($('qd').open) renderQueue();
   $('pbar').hidden = false;
   if (auto) au.play().catch(() => {});
   saveState(startAt);
   $('np').textContent = s.title + (s.artist ? ' — ' + s.artist : '');
+  setMedia(s);
   render();
 }
 function playFrom(i) {
@@ -212,7 +214,35 @@ function saveBeacon() {
 }
 async function clearState() { if (user) await sb.from('player_state').delete().eq('user_id', user.id); }
 const queueOn = true;   // antrian selalu aktif (tanpa tombol)
-function toggleShuffle() { shuffle = !shuffle; hist = []; $('shuf').classList.toggle('on', shuffle); toast(shuffle ? 'Acak aktif' : 'Acak mati'); }
+try { shuffle = localStorage.getItem('enjoymuse_shuffle') === '1'; } catch {}   // ingat pilihan acak
+$('shuf').classList.toggle('on', shuffle);
+function toggleShuffle() {
+  shuffle = !shuffle; hist = [];
+  try { localStorage.setItem('enjoymuse_shuffle', shuffle ? '1' : '0'); } catch {}
+  $('shuf').classList.toggle('on', shuffle);
+  toast(shuffle ? 'Acak aktif' : 'Acak mati');
+  if ($('qd').open) renderQueue();
+}
+
+/* ---------- Lihat antrian ---------- */
+function renderQueue() {
+  $('qtab').textContent = queueView === 'all' ? 'Semua lagu' : queueView === 'fav' ? 'Favorit' : (playlists.find(p => p.id === queueView)?.name || 'Playlist');
+  const cur = queue.find(s => s.id === curId);
+  if (!cur) {
+    $('qnow').innerHTML = '<p class="mute" style="margin:0">Belum ada lagu diputar. Putar sebuah lagu untuk membuat antrian dari tab itu.</p>';
+    $('qcnt').textContent = ''; $('qlist').innerHTML = ''; return;
+  }
+  const left = new Set(pool);
+  let order = [];
+  if (shuffle) order = queue.filter(s => left.has(s.id));
+  else for (let k = 1; k <= queue.length; k++) { const s = queue[(idx + k) % queue.length]; if (left.has(s.id)) order.push(s); }
+  $('qnow').innerHTML = `<small>Sedang diputar</small><b>${esc(cur.title)}</b><small>${esc(cur.artist || '')}</small>`;
+  $('qcnt').textContent = `${order.length} lagu tersisa` + (shuffle ? ' · acak aktif, berikutnya dipilih acak dari daftar ini' : '');
+  $('qlist').innerHTML = order.length
+    ? order.map((s, i) => `<div class="arow qrow"><span class="qn">${i + 1}</span><span><b>${esc(s.title)}</b><small>${esc(s.artist || '')}</small></span></div>`).join('')
+    : '<p class="mute">Antrian kosong. Akan diisi ulang saat lagu ini selesai.</p>';
+}
+function openQueue() { renderQueue(); $('qd').showModal(); }
 
 au.onended = next;
 au.onplay = () => $('pp').textContent = '⏸';
@@ -223,7 +253,7 @@ au.onerror = () => { if (au.src) toast('Lagu tidak bisa diputar'); };
 $('seek').oninput = e => { seeking = true; $('cur').textContent = fmt(+e.target.value); };
 $('seek').onchange = e => { au.currentTime = +e.target.value; seeking = false; saveState(); };
 document.addEventListener('visibilitychange', () => { if (document.hidden) saveState(); });
-addEventListener('pagehide', () => { if (curId && user && token) saveBeacon(); au.pause(); });
+addEventListener('pagehide', e => { if (curId && user && token) saveBeacon(); if (!e.persisted) au.pause(); });
 
 /* ---------- Favorit & playlist ---------- */
 async function toggleFav(id) {
@@ -370,7 +400,7 @@ async function saveEdit() {
   const { error } = await sb.from('songs').update({ title, artist }).eq('id', editId);
   if (error) return toast(error.message);
   const s = songs.find(x => x.id === editId); s.title = title; s.artist = artist;
-  if (curId === editId) $('np').textContent = title + ' — ' + artist;
+  if (curId === editId) { $('np').textContent = title + ' — ' + artist; setMedia(s); }
   $('edd').close(); render();
 }
 ['etitle', 'eartist'].forEach(id => $(id).onkeydown = e => { if (e.key === 'Enter') saveEdit(); });
@@ -389,6 +419,21 @@ function checkIdle() {
 }
 setInterval(checkIdle, 60000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) checkIdle(); });
+
+/* ---------- Kontrol layar kunci / notifikasi media & aplikasi (PWA) ---------- */
+function setMedia(s) {
+  if (!('mediaSession' in navigator)) return;
+  navigator.mediaSession.metadata = new MediaMetadata({ title: s.title, artist: s.artist || '', album: 'Enjoy Muse', artwork: [{ src: 'icon-512.png', sizes: '512x512', type: 'image/png' }] });
+}
+if ('mediaSession' in navigator) {
+  const ms = navigator.mediaSession;
+  ms.setActionHandler('play', () => au.play());
+  ms.setActionHandler('pause', () => au.pause());
+  ms.setActionHandler('previoustrack', prev);
+  ms.setActionHandler('nexttrack', next);
+  try { ms.setActionHandler('seekto', d => { au.currentTime = d.seekTime; saveState(); }); } catch {}
+}
+if ('serviceWorker' in navigator) addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
 
 setMode('login');
 sb.auth.getSession().then(({ data }) => { if (!data.session) showAuth(recovering ? 'login' : 'login'); });

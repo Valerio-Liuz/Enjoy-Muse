@@ -4,6 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Enjoy Muse</title>
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#13222c">
+<link rel="icon" type="image/png" href="icon-192.png">
 <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@400;600;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="style.css">
 </head>
@@ -45,6 +48,7 @@
       <button class="go" id="pp" onclick="toggle()" aria-label="Putar atau jeda">▶</button>
       <button onclick="next()" aria-label="Berikutnya">⏭</button>
       <button onclick="stopBtn()" title="Berhenti" aria-label="Berhenti">⏹</button>
+      <button onclick="openQueue()" title="Lihat antrian" aria-label="Lihat antrian">☰</button>
     </div>
   </footer>
 </div>
@@ -55,6 +59,13 @@
     <label class="fld" for="eartist">Penyanyi<input type="text" id="eartist" maxlength="80"></label>
   </div>
   <div class="dact"><button onclick="$('edd').close()">Batal</button><button class="btn" onclick="saveEdit()">Simpan</button></div>
+</dialog>
+<dialog id="qd">
+  <h3>Antrian · <span id="qtab"></span></h3>
+  <div id="qnow"></div>
+  <div class="mute" id="qcnt" style="margin-top:8px"></div>
+  <div id="qlist"></div>
+  <div class="dact"><button class="btn" onclick="$('qd').close()">Tutup</button></div>
 </dialog>
 <dialog id="asd">
   <h3>Tambah ke “<span id="asn"></span>”</h3>
