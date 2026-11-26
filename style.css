@@ -82,4 +82,4 @@ aside button{display:flex;justify-content:space-between;align-items:center;gap:1
 #qlist{max-height:50vh;overflow:auto;margin:10px 0;border:1px solid var(--line);border-radius:10px}
 #qlist p{margin:0;padding:14px}
 .qrow,.qrow:hover{cursor:default;background:none}
-.qn{color:var(--mute);font-size:12px;width:22px;text-align:right;flex:none}
+.arow .qn{color:var(--mute);font-size:12px;flex:none;width:26px;text-align:left}

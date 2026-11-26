@@ -78,7 +78,12 @@ async function restore() {
   if (!data?.song_id) return;
   let v = data.view || 'all', list = listFor(v), i = list.findIndex(s => s.id === data.song_id);
   if (i < 0) { v = 'all'; list = songs; i = list.findIndex(s => s.id === data.song_id); }  // tab asal sudah tidak memuat lagu ini
-  if (i >= 0) { queueView = v; pool = list.map(s => s.id); play(list, i, data.position, false); }
+  if (i >= 0) {
+    queueView = v;
+    const ids = new Set(list.map(s => s.id)), saved = Array.isArray(data.queue_ids) ? data.queue_ids.filter(id => ids.has(id) && id !== data.song_id) : [];
+    pool = saved.length ? saved : list.map(s => s.id).filter(id => id !== data.song_id);   // sisa antrean tersimpan; kosong = bangun ulang dari tab
+    play(list, i, data.position, false);
+  }
 }
 const norm = s => String(s ?? '').normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim();
 const keyOf = (title, artist) => norm(title) + '|' + norm(artist);
@@ -201,14 +206,14 @@ async function stopBtn() { stopAll(); await clearState(); }
 async function saveState(pos = au.currentTime) {
   if (!user || !curId) return;
   lastSave = Date.now();
-  await sb.from('player_state').upsert({ user_id: user.id, song_id: curId, position: Math.floor(pos || 0), view: queueView, updated_at: new Date().toISOString() });
+  await sb.from('player_state').upsert({ user_id: user.id, song_id: curId, position: Math.floor(pos || 0), view: queueView, queue_ids: pool, updated_at: new Date().toISOString() });
 }
 function saveBeacon() {
   try {
     fetch(SUPABASE_URL + '/rest/v1/player_state?on_conflict=user_id', {
       method: 'POST', keepalive: true,
       headers: { apikey: SUPABASE_KEY, Authorization: 'Bearer ' + token, 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates,return=minimal' },
-      body: JSON.stringify({ user_id: user.id, song_id: curId, position: Math.floor(au.currentTime || 0), view: queueView, updated_at: new Date().toISOString() })
+      body: JSON.stringify({ user_id: user.id, song_id: curId, position: Math.floor(au.currentTime || 0), view: queueView, queue_ids: pool, updated_at: new Date().toISOString() })
     });
   } catch {}
 }
